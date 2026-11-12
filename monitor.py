@@ -215,6 +215,15 @@ def buscar_asus(termo, cfg):
 # Terabyte e Americanas (carregam produtos só com JavaScript). ML/Shopee/Amazon chegam via Pelando e Zoom.
 FONTES = [buscar_olx, buscar_zoom, buscar_kabum, buscar_pelando, buscar_dell, buscar_asus]
 
+# Divisão de trabalho para não receber alerta repetido:
+# - nuvem (GitHub Actions): as fontes que aceitam acesso de servidores, 24h por dia
+# - PC: as que bloqueiam servidores (OLX, Pelando, Dell), quando o PC está ligado
+FONTES_NUVEM = {"buscar_zoom", "buscar_kabum", "buscar_asus"}
+if os.environ.get("GITHUB_ACTIONS"):
+    FONTES = [f for f in FONTES if f.__name__ in FONTES_NUVEM]
+elif "--todas-fontes" not in sys.argv:
+    FONTES = [f for f in FONTES if f.__name__ not in FONTES_NUVEM]
+
 
 # ---------------- Alerta ----------------
 def alertar(topico, item):

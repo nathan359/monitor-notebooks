@@ -44,6 +44,13 @@ O Mercado Livre bloqueia acesso automático direto (tela de verificação, e a A
 - **App do Mercado Livre**: favorite o anúncio; o app avisa quando o preço baixa.
 - **Pelando** (app grátis): crie um alerta de palavra-chave, ex. "notebook ryzen". A comunidade posta promoções do ML, Amazon, etc., e o app notifica.
 
+## Nuvem (GitHub Actions) + PC
+- **Nuvem**, a cada 30 min, 24h, mesmo com o PC desligado: Zoom, KaBuM, Asus.
+  Repositório privado `monitor-notebooks` → aba Actions mostra cada execução (botão "Run workflow" roda na hora).
+- **PC**, quando ligado: OLX, Pelando, Dell (bloqueiam servidores na nuvem).
+- Rodar tudo no PC à mão: `python monitor.py --uma-vez --todas-fontes`.
+- Depois de mudar o `config.json` ou o `monitor.py`, envie para a nuvem com `git pull` e depois `git push`.
+
 ## Agendamento
 Já existe a tarefa **"Monitor Notebooks"** no Agendador de Tarefas do Windows, rodando a cada 30 min sem janela. O histórico de cada execução fica em `monitor.log`.
 - Parar: Agendador de Tarefas → "Monitor Notebooks" → Desabilitar (ou Excluir).
