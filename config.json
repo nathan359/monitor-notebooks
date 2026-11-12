@@ -1,0 +1,41 @@
+{
+  "ntfy_topic": "notebook-alerta-u9u9diud",
+  "intervalo_minutos": 30,
+  "olx_regiao": "estado-pr/regiao-de-curitiba-e-paranagua",
+  "excluir_sempre": [
+    "defeito", "peças", "pecas", "retirada de peça", "tela quebrada", "não liga", "nao liga",
+    "capa", "carregador avulso", "teclado avulso", "bateria para", "película",
+    "celeron", "pentium", "core 3", "4gb", "128gb",
+    "5500u", "7520u", "5825u", "uhd graphics", "iris xe"
+  ],
+  "buscas": [
+    {
+      "nome": "1. IdeaPad Slim 3 Ryzen 7 7735HS",
+      "termo": "ideapad slim 3 ryzen 7 7735hs",
+      "palavras_obrigatorias": ["7735hs"],
+      "preco_minimo": 2000,
+      "preco_maximo": 3300
+    },
+    {
+      "nome": "2. Notebook RTX 3050 ou melhor",
+      "termo": "notebook rtx 3050",
+      "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060"],
+      "preco_minimo": 2000,
+      "preco_maximo": 3500
+    },
+    {
+      "nome": "3. IdeaPad Slim 3 Ryzen 5 7535HS",
+      "termo": "ideapad slim 3 ryzen 5 7535hs",
+      "palavras_obrigatorias": ["7535hs"],
+      "preco_minimo": 1800,
+      "preco_maximo": 2900
+    },
+    {
+      "nome": "4. Ryzen 7 7735HS/8840HS 16GB (qualquer marca)",
+      "termo": "notebook ryzen 7 16gb",
+      "palavras_obrigatorias": ["7735hs|8840hs|8845hs|7840hs|8840u|7840u", "16gb|16 gb"],
+      "preco_minimo": 2000,
+      "preco_maximo": 3300
+    }
+  ]
+}

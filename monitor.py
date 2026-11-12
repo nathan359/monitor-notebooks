@@ -1,0 +1,387 @@
+"""Monitor de preços de notebooks (OLX, Zoom, KaBuM, Pelando, Dell, Asus).
+Alerta no celular via ntfy.sh e na área de trabalho do Windows (notificação verde)."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import requests
+from bs4 import BeautifulSoup
+
+BASE = Path(__file__).parent
+CONFIG = BASE / "config.json"
+VISTOS = BASE / "vistos.json"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+    "Accept-Language": "pt-BR,pt;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+}
+VERDE, NORMAL = "\033[92m", "\033[0m"
+os.system("")  # liga as cores no terminal do Windows
+
+
+def preco_para_float(txt):
+    if txt is None:
+        return None
+    if isinstance(txt, (int, float)):
+        return float(txt)
+    s = re.sub(r"[^\d,\.]", "", str(txt))
+    s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+# ---------------- Mercado Livre ----------------
+def buscar_mercadolivre(termo):
+    slug = quote(termo.replace(" ", "-"))
+    url = f"https://lista.mercadolivre.com.br/{slug}_OrderId_PRICE_NoIndex_True"
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    if "account-verification" in r.url or "suspicious-traffic" in r.text[:2000]:
+        raise RuntimeError("Mercado Livre bloqueou o acesso automático (pediu verificação)")
+    soup = BeautifulSoup(r.text, "html.parser")
+    itens = []
+    for card in soup.select("li.ui-search-layout__item, div.poly-card"):
+        a = card.select_one("a.poly-component__title, h3 a, a.ui-search-link")
+        frac = card.select_one(".andes-money-amount__fraction")
+        if not a or not frac:
+            continue
+        cents = card.select_one(".andes-money-amount__cents")
+        preco = preco_para_float(frac.get_text()) or 0
+        if cents:
+            preco += int(re.sub(r"\D", "", cents.get_text()) or 0) / 100
+        link = a.get("href", "").split("#")[0]
+        itens.append({"fonte": "Mercado Livre", "titulo": a.get_text(strip=True),
+                      "preco": preco, "link": link})
+    return itens
+
+
+# ---------------- OLX ----------------
+def buscar_olx(termo, cfg):
+    regiao = cfg.get("olx_regiao", "").strip("/")
+    caminho = f"informatica/notebooks/{regiao}" if regiao else "informatica/notebooks"
+    url = f"https://www.olx.com.br/{caminho}?q={quote(termo)}&sp=1"
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    itens = []
+    for card in soup.select("section.olx-adcard"):
+        a = card.select_one("a.olx-adcard__link")
+        preco = card.select_one(".olx-adcard__price")
+        if not a or not preco:
+            continue
+        itens.append({"fonte": "OLX", "titulo": a.get("title") or a.get_text(strip=True),
+                      "preco": preco_para_float(preco.get_text()),
+                      "link": a.get("href", "")})
+    return itens
+
+
+def _next_data(url):
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    tag = BeautifulSoup(r.text, "html.parser").find("script", id="__NEXT_DATA__")
+    if not tag:
+        raise RuntimeError("página sem dados (layout mudou?)")
+    return json.loads(tag.string)
+
+
+# ---------------- Zoom (comparador: Mercado Livre, Amazon, Magalu, Americanas...) ----------------
+def buscar_zoom(termo, cfg):
+    d = _next_data(f"https://www.zoom.com.br/search?q={quote(termo)}")
+    itens = []
+    for h in d["props"]["initialReduxState"]["hits"]["hits"]:
+        if not h.get("price") or not h.get("url"):
+            continue
+        loja = (h.get("bestOffer") or {}).get("merchantName", "?")
+        itens.append({"fonte": f"Zoom ({loja})", "titulo": h["name"],
+                      "preco": float(h["price"]),
+                      "link": "https://www.zoom.com.br" + h["url"]})
+    return itens
+
+
+# ---------------- KaBuM ----------------
+def buscar_kabum(termo, cfg):
+    slug = quote(termo.replace(" ", "-"))
+    d = _next_data(f"https://www.kabum.com.br/busca/{slug}")
+    itens = []
+    for p in d["props"]["pageProps"]["data"]["catalogServer"]["data"]:
+        if not p.get("available"):
+            continue
+        preco = p.get("priceWithDiscount") or p.get("price")
+        if not preco:
+            continue
+        itens.append({"fonte": "KaBuM", "titulo": p["name"], "preco": float(preco),
+                      "link": f"https://www.kabum.com.br/produto/{p['code']}/{p.get('friendlyName', '')}"})
+    return itens
+
+
+# ---------------- Pelando (promoções da comunidade: Mercado Livre, Amazon, Shopee...) ----------------
+def buscar_pelando(termo, cfg):
+    slug = quote(termo.replace(" ", "-"))
+    r = requests.get(f"https://www.pelando.com.br/busca/{slug}", headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    itens = []
+    for card in soup.select("div[class*='deal-card']"):
+        texto = card.get_text(" | ", strip=True)
+        if "Expirad" in texto:  # promoção que já acabou
+            continue
+        links = [x for x in card.select("a[href*='/d/']") if len(x.get_text(strip=True)) > 10]
+        if not links:
+            continue
+        a = max(links, key=lambda x: len(x.get_text(strip=True)))
+        m = re.search(r"R\$\s*\|?\s*([\d\.]+(?:,\d{2})?)", texto)
+        if not m:
+            continue
+        loja = re.search(r"Vendido por \| ([^|]+)", texto)
+        link = a["href"] if a["href"].startswith("http") else "https://www.pelando.com.br" + a["href"]
+        itens.append({"fonte": f"Pelando ({loja.group(1).strip() if loja else '?'})",
+                      "titulo": a.get_text(strip=True), "preco": preco_para_float(m.group(1)),
+                      "link": link, "validar": validar_pelando})
+    return itens
+
+
+def validar_pelando(item, cfg):
+    """Abre a página da promoção: o card da busca nem sempre mostra que expirou.
+    Retorna None se está ok, ou o motivo para descartar."""
+    from datetime import datetime, timezone
+    r = requests.get(item["link"], headers=HEADERS, timeout=20)
+    r.raise_for_status()
+    t = r.text.replace("&quot;", '"')
+    if re.search(r'"status":\[0,"expired"\]', t) or "Essa promoção expirou" in t:
+        return "promoção expirada"
+    m = re.search(r'"createdAt":\[0,"(\d{4}-\d{2}-\d{2}T[\d:\.]+)Z?"\]', t)
+    if m:
+        criada = datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc)
+        dias = (datetime.now(timezone.utc) - criada).days
+        if dias > cfg.get("pelando_dias_max", 7):
+            return f"promoção antiga ({dias} dias)"
+    preco_real = re.search(r'"price":\[0,([\d\.]+)\]', t)
+    if preco_real:
+        item["preco"] = float(preco_real.group(1))  # preço atual da página, não o do título
+    return None
+
+
+# ---------------- Dell (loja oficial) ----------------
+def buscar_dell(termo, cfg):
+    r = requests.get(f"https://www.dell.com/pt-br/shop/search/{quote(termo)}", headers=HEADERS, timeout=25)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    itens = []
+    for card in soup.select("article.ps-stack"):
+        a = card.select_one("h3.ps-title a")
+        precos = [preco_para_float(p.get_text()) for p in card.select(".ps-dell-price")]
+        precos = [p for p in precos if p]
+        if not a or not precos:
+            continue
+        link = a.get("href", "")
+        if link.startswith("//"):
+            link = "https:" + link
+        elif link.startswith("/"):
+            link = "https://www.dell.com" + link
+        # o título da Dell é curto; junta a descrição (processador, vídeo) para os filtros
+        desc = card.get_text(" ", strip=True)[:400]
+        itens.append({"fonte": "Dell", "titulo": f"{a.get_text(strip=True)} - {desc}",
+                      "preco": min(precos), "link": link})
+    return itens
+
+
+# ---------------- Asus (loja oficial) ----------------
+def buscar_asus(termo, cfg):
+    r = requests.get(f"https://br.store.asus.com/catalogsearch/result/?q={quote(termo)}",
+                     headers=HEADERS, timeout=25)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    itens = []
+    for card in soup.select(".product-item"):
+        a = card.select_one("a.product-item-link")
+        p = card.select_one("[data-price-amount]")
+        if not a or not p:
+            continue
+        itens.append({"fonte": "Asus", "titulo": a.get_text(strip=True),
+                      "preco": float(p["data-price-amount"]), "link": a.get("href", "")})
+    return itens
+
+
+# Fora: Mercado Livre, Magalu, Casas Bahia, Pichau, Shopee (bloqueiam acesso automático);
+# Terabyte e Americanas (carregam produtos só com JavaScript). ML/Shopee/Amazon chegam via Pelando e Zoom.
+FONTES = [buscar_olx, buscar_zoom, buscar_kabum, buscar_pelando, buscar_dell, buscar_asus]
+
+
+# ---------------- Alerta ----------------
+def alertar(topico, item):
+    preco_br = f"{item['preco']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    msg = f"R$ {preco_br} - {item['titulo']}"
+    try:
+        requests.post(
+            f"https://ntfy.sh/{topico}",
+            data=msg.encode("utf-8"),
+            headers={
+                "Title": f"Notebook na faixa: {item['fonte']}".encode("utf-8"),
+                "Click": item["link"],
+                "Tags": "green_circle,computer,moneybag",
+                "Priority": "high",
+            },
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        print("  ! falha ao enviar alerta:", e)
+    notificar_windows(f"✅ Achou! {item['fonte']}", msg, item["link"])
+
+
+# ---------------- Notificação na área de trabalho (Windows) ----------------
+ICONE_VERDE = BASE / "verde.png"
+
+
+def _criar_icone_verde():
+    """Gera um círculo verde 96x96 em PNG, sem precisar de bibliotecas extras."""
+    import struct
+    import zlib
+    n = 96
+    linhas = b""
+    for y in range(n):
+        linha = b"\x00"
+        for x in range(n):
+            dentro = (x - n / 2 + .5) ** 2 + (y - n / 2 + .5) ** 2 <= (n / 2 - 2) ** 2
+            linha += bytes((34, 197, 94, 255)) if dentro else bytes((0, 0, 0, 0))
+        linhas += linha
+
+    def bloco(tipo, dados):
+        c = tipo + dados
+        return struct.pack(">I", len(dados)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    png = (b"\x89PNG\r\n\x1a\n" + bloco(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0))
+           + bloco(b"IDAT", zlib.compress(linhas)) + bloco(b"IEND", b""))
+    ICONE_VERDE.write_bytes(png)
+
+
+_PS_TOAST = r"""
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+function E($s) { [System.Security.SecurityElement]::Escape($s) }
+$xml = @"
+<toast activationType="protocol" launch="$(E $env:T_LINK)" scenario="reminder">
+  <visual><binding template="ToastGeneric">
+    <text>$(E $env:T_TITULO)</text>
+    <text>$(E $env:T_MSG)</text>
+    <image placement="appLogoOverride" hint-crop="circle" src="$(E $env:T_ICONE)"/>
+  </binding></visual>
+  <actions><action content="Abrir anúncio" activationType="protocol" arguments="$(E $env:T_LINK)"/></actions>
+  <audio src="ms-winsoundevent:Notification.Default"/>
+</toast>
+"@
+$doc = New-Object Windows.Data.Xml.Dom.XmlDocument
+$doc.LoadXml($xml)
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($doc))
+"""
+
+
+def notificar_windows(titulo, msg, link):
+    if os.name != "nt":
+        return
+    try:
+        if not ICONE_VERDE.exists():
+            _criar_icone_verde()
+        env = dict(os.environ, T_TITULO=titulo, T_MSG=msg, T_LINK=link,
+                   T_ICONE=ICONE_VERDE.resolve().as_uri())
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_TOAST],
+                       env=env, timeout=30, capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as e:
+        print("  ! falha na notificação do Windows:", e)
+
+
+def carregar_vistos():
+    """{link: menor preço já avisado}. Aceita o formato antigo (lista de links)."""
+    if VISTOS.exists():
+        dados = json.loads(VISTOS.read_text(encoding="utf-8"))
+        if isinstance(dados, list):
+            return {link: float("inf") for link in dados}
+        return dados
+    return {}
+
+
+def rodada(cfg, vistos, alertar_agora=True):
+    for busca in cfg["buscas"]:
+        termo = busca["termo"]
+        pmax = busca["preco_maximo"]
+        pmin = busca.get("preco_minimo", 0)
+        excl = [p.lower() for p in busca.get("palavras_excluidas", []) + cfg.get("excluir_sempre", [])]
+        # cada item da lista precisa aparecer no título; "a|b" = basta um dos dois
+        obrig = [[x.strip().lower() for x in o.split("|")] for o in busca.get("palavras_obrigatorias", [])]
+        print(f"\n== {busca.get('nome', termo)} (R$ {pmin} a R$ {pmax})")
+        for fonte in FONTES:
+            try:
+                itens = fonte(termo, cfg)
+            except Exception as e:
+                print(f"  {fonte.__name__}: erro {e}")
+                continue
+            achados = 0
+            for it in itens:
+                p, t = it["preco"], it["titulo"].lower()
+                if not p or not (pmin <= p <= pmax):
+                    continue
+                if any(x in t for x in excl):
+                    continue
+                if not all(any(x in t for x in grupo) for grupo in obrig):
+                    continue
+                anterior = vistos.get(it["link"])
+                # avisa se é novo, ou se o preço caiu de novo (mais de 2%)
+                if anterior is not None and p >= anterior * 0.98:
+                    continue
+                if it.get("validar"):
+                    try:
+                        motivo_fora = it["validar"](it, cfg)
+                    except Exception as e:
+                        motivo_fora = f"não deu para conferir ({e})"
+                    if motivo_fora:
+                        print(f"  descartado {it['fonte']}: {motivo_fora} | {it['titulo'][:60]}")
+                        if "não deu" not in motivo_fora:
+                            vistos[it["link"]] = 0  # nunca mais avisa este
+                        continue
+                    p = it["preco"]
+                    if not (pmin <= p <= pmax):
+                        continue
+                vistos[it["link"]] = p
+                achados += 1
+                motivo = "novo" if anterior is None or anterior == float("inf") else f"baixou de R$ {anterior:.2f}"
+                linha = f"  {'ALERTA' if alertar_agora else 'já existia'} {it['fonte']}: R$ {p:.2f} ({motivo}) | {it['titulo'][:60]}"
+                print(f"{VERDE}{linha}{NORMAL}" if alertar_agora and sys.stdout.isatty() else linha)
+                if alertar_agora:
+                    alertar(cfg["ntfy_topic"], it)
+            print(f"  {fonte.__name__}: {len(itens)} anúncios lidos, {achados} novos/baixaram no preço")
+    VISTOS.write_text(json.dumps(vistos, ensure_ascii=False), encoding="utf-8")
+
+
+def main():
+    if sys.stdout is None:  # rodando pelo agendador (pythonw, sem janela): grava em monitor.log
+        log = open(BASE / "monitor.log", "a", encoding="utf-8")
+        sys.stdout = sys.stderr = log
+        print(f"\n######## {time.strftime('%d/%m/%Y %H:%M')}")
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    primeira = not VISTOS.exists() and "--alertar-tudo" not in sys.argv
+    vistos = carregar_vistos()
+    uma_vez = "--uma-vez" in sys.argv
+    if primeira:
+        print("Primeira execução: registrando anúncios atuais sem alertar "
+              "(use --alertar-tudo para receber todos).")
+    while True:
+        rodada(cfg, vistos, alertar_agora=not primeira)
+        primeira = False
+        if uma_vez:
+            break
+        print(f"\nPróxima verificação em {cfg['intervalo_minutos']} min...")
+        time.sleep(cfg["intervalo_minutos"] * 60)
+
+
+if __name__ == "__main__":
+    main()
