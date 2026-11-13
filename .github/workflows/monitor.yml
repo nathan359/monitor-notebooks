@@ -2,7 +2,9 @@ name: Monitor de notebooks
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # a cada 30 min (horário UTC; o GitHub pode atrasar alguns minutos)
+    - cron: "*/15 11-23 * * *"   # 08:00-20:45 em Curitiba (UTC-3)
+    - cron: "*/15 0-1 * * *"     # 21:00-22:45 em Curitiba
+    - cron: "0 2 * * *"          # 23:00 em Curitiba
   workflow_dispatch:          # botão "Run workflow" para rodar na hora
 
 permissions:
