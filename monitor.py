@@ -269,9 +269,9 @@ def buscar_lenovo(termo, cfg):
 
 # ---------------- Acer (loja oficial, plataforma VTEX) ----------------
 def buscar_acer(termo, cfg):
-    r = requests.get("https://br-store.acer.com/api/catalog_system/pub/products/search/",
-                     params={"ft": termo, "_from": 0, "_to": 49},
-                     headers=HEADERS_JSON, timeout=25)
+    # a VTEX não aceita "+" no lugar do espaço: monta a URL com %20
+    r = requests.get("https://br-store.acer.com/api/catalog_system/pub/products/search/"
+                     f"?ft={quote(termo)}&_from=0&_to=49", headers=HEADERS_JSON, timeout=25)
     if r.status_code not in (200, 206):
         r.raise_for_status()
     itens = []
