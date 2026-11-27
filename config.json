@@ -19,7 +19,7 @@
     {
       "nome": "2. Notebook RTX 3050 ou melhor",
       "termo": "notebook rtx 3050",
-      "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060"],
+      "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060|rtx 5050|rtx5050|rtx 5060"],
       "preco_minimo": 2000,
       "preco_maximo": 4200
     },
