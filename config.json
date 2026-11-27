@@ -36,6 +36,13 @@
       "palavras_obrigatorias": ["7735hs|8840hs|8845hs|7840hs|8840u|7840u", "16gb|16 gb"],
       "preco_minimo": 2000,
       "preco_maximo": 3300
+    },
+    {
+      "nome": "5. Gamer com RTX e 16GB (LOQ, Nitro...)",
+      "termo": "notebook gamer 16gb rtx",
+      "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060|rtx 5050|rtx5050|rtx 5060", "16gb|16 gb|/16g/"],
+      "preco_minimo": 2000,
+      "preco_maximo": 4500
     }
   ]
 }
