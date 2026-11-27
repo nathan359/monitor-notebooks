@@ -1,4 +1,4 @@
-"""Monitor de preços de notebooks (OLX, Zoom, KaBuM, Pelando, Dell, Asus).
+"""Monitor de preços de notebooks (OLX, Zoom, KaBuM, Pelando, Dell, Asus, Promobit, Lenovo, Acer).
 Alerta no celular via ntfy.sh e na área de trabalho do Windows (notificação verde)."""
 import json
 import os
@@ -211,14 +211,91 @@ def buscar_asus(termo, cfg):
     return itens
 
 
+HEADERS_JSON = dict(HEADERS, Accept="application/json, text/plain, */*")
+
+
+# ---------------- Promobit (promoções da comunidade: Magalu, Amazon, Mercado Livre...) ----------------
+def buscar_promobit(termo, cfg):
+    from datetime import datetime, timezone
+    r = requests.get("https://api.promobit.com.br/search", params={"q": termo},
+                     headers=dict(HEADERS_JSON, Origin="https://www.promobit.com.br",
+                                  Referer="https://www.promobit.com.br/"), timeout=20)
+    r.raise_for_status()
+    itens = []
+    for o in r.json().get("active_offers", []):
+        if not o.get("offer_price") or not o.get("offer_slug"):
+            continue
+        # ignora promoção antiga (mesmo limite de dias do Pelando)
+        try:
+            pub = datetime.strptime(o["offer_published"], "%Y-%m-%dT%H:%M:%S%z")
+            if (datetime.now(timezone.utc) - pub).days > cfg.get("pelando_dias_max", 7):
+                continue
+        except (KeyError, ValueError):
+            pass
+        titulo = o.get("offer_title", "")
+        if o.get("offer_coupon"):
+            titulo += f" (cupom {o['offer_coupon']})"
+        itens.append({"fonte": f"Promobit ({o.get('store_name', '?')})", "titulo": titulo,
+                      "preco": float(o["offer_price"]),
+                      "link": f"https://www.promobit.com.br/oferta/{o['offer_slug']}/"})
+    return itens
+
+
+# ---------------- Lenovo (loja oficial) ----------------
+def buscar_lenovo(termo, cfg):
+    r = requests.get("https://openapi.lenovo.com/br/pt/ofp/search/global/cache/products/get/_tsc",
+                     params={"text": termo, "rows": 40, "sort": "Recommended",
+                             "contentNum": 0, "productNum": 4},
+                     headers=dict(HEADERS_JSON, Origin="https://www.lenovo.com",
+                                  Referer="https://www.lenovo.com/br/pt/"), timeout=25)
+    r.raise_for_status()
+    itens = []
+    for grupo in (r.json().get("data") or {}).get("data", []):
+        for p in grupo.get("products") or []:
+            if p.get("marketingStatus") != "Available" or not p.get("purchaseFlag", True):
+                continue
+            try:
+                preco = float(p.get("finalPrice") or 0)  # vem como "4334.99" (ponto decimal)
+            except ValueError:
+                continue
+            if not preco or not p.get("url"):
+                continue
+            # o nome é abreviado ("LOQ 15IRX9/i5/8G/512G/3050"); o summary tem a ficha completa
+            titulo = f"{p.get('summary') or ''} - {p.get('productName', '')}".strip(" -")
+            itens.append({"fonte": "Lenovo", "titulo": titulo, "preco": preco,
+                          "link": "https://www.lenovo.com/br/pt" + p["url"]})
+    return itens
+
+
+# ---------------- Acer (loja oficial, plataforma VTEX) ----------------
+def buscar_acer(termo, cfg):
+    r = requests.get("https://br-store.acer.com/api/catalog_system/pub/products/search/",
+                     params={"ft": termo, "_from": 0, "_to": 49},
+                     headers=HEADERS_JSON, timeout=25)
+    if r.status_code not in (200, 206):
+        r.raise_for_status()
+    itens = []
+    for p in r.json():
+        for sku in p.get("items", []):
+            oferta = (sku.get("sellers") or [{}])[0].get("commertialOffer", {})
+            if not oferta.get("AvailableQuantity") or not oferta.get("Price"):
+                continue
+            itens.append({"fonte": "Acer", "titulo": sku.get("nameComplete") or p.get("productName", ""),
+                          "preco": float(oferta["Price"]), "link": p.get("link", "")})
+            break
+    return itens
+
+
 # Fora: Mercado Livre, Magalu, Casas Bahia, Pichau, Shopee (bloqueiam acesso automático);
 # Terabyte e Americanas (carregam produtos só com JavaScript). ML/Shopee/Amazon chegam via Pelando e Zoom.
-FONTES = [buscar_olx, buscar_zoom, buscar_kabum, buscar_pelando, buscar_dell, buscar_asus]
+FONTES = [buscar_olx, buscar_zoom, buscar_kabum, buscar_pelando, buscar_dell, buscar_asus,
+          buscar_promobit, buscar_lenovo, buscar_acer]
 
 # Divisão de trabalho para não receber alerta repetido:
 # - nuvem (GitHub Actions): as fontes que aceitam acesso de servidores, 24h por dia
 # - PC: as que bloqueiam servidores (OLX, Pelando, Dell), quando o PC está ligado
-FONTES_NUVEM = {"buscar_zoom", "buscar_kabum", "buscar_asus"}
+FONTES_NUVEM = {"buscar_zoom", "buscar_kabum", "buscar_asus",
+                "buscar_promobit", "buscar_lenovo", "buscar_acer"}
 if os.environ.get("GITHUB_ACTIONS"):
     FONTES = [f for f in FONTES if f.__name__ in FONTES_NUVEM]
 elif "--todas-fontes" not in sys.argv:
