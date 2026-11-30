@@ -43,6 +43,13 @@
       "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060|rtx 5050|rtx5050|rtx 5060", "16gb|16 gb|/16g/"],
       "preco_minimo": 2000,
       "preco_maximo": 4500
+    },
+    {
+      "nome": "6. IdeaPad Slim 3 Ryzen 7 8840HS (aceita 8GB)",
+      "termo": "ideapad slim 3 ryzen 7 8840hs",
+      "palavras_obrigatorias": ["8840hs"],
+      "preco_minimo": 2000,
+      "preco_maximo": 3300
     }
   ]
 }
