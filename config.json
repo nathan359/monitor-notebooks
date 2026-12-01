@@ -1,7 +1,9 @@
 {
   "ntfy_topic": "notebook-alerta-u9u9diud",
   "intervalo_minutos": 30,
-  "olx_regiao": "estado-pr/regiao-de-curitiba-e-paranagua",
+  "olx_regiao": "",
+  "olx_so_garantia": true,
+  "olx_pausa_horas_403": 3,
   "excluir_sempre": [
     "defeito", "peças", "pecas", "retirada de peça", "tela quebrada", "não liga", "nao liga",
     "capa", "carregador avulso", "teclado avulso", "bateria para", "película",
