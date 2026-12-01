@@ -39,6 +39,34 @@ def preco_para_float(txt):
         return None
 
 
+def parcelas_do_texto(texto, preco=None):
+    """Acha parcelamento sem juros num texto. Retorna (nº de parcelas, valor da parcela) ou None.
+    Ex.: "10x de R$ 289,90 sem juros", "em até 10x sem juros", "Ou 18x de R$ 388,83 | Total de R$ 6.999,00"."""
+    t = (texto or "").replace("\xa0", " ")
+    m = re.search(r"(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d\.]+,\d{2})", t, re.I)
+    if m:
+        n, valor = int(m.group(1)), preco_para_float(m.group(2))
+        tot = re.search(r"total\s*(?:de)?\s*R\$\s*([\d\.]+,\d{2})", t, re.I)
+        com_juros = re.search(r"com juros", t, re.I)
+        sem_juros = re.search(r"sem juros", t, re.I) or (
+            tot and abs(n * valor - preco_para_float(tot.group(1))) < n)
+        if n > 1 and valor and sem_juros and not com_juros:
+            return n, valor
+    m = re.search(r"(\d{1,2})\s*x\s*sem juros\s*de\s*R\$\s*([\d\.]+,\d{2})", t, re.I)  # OLX: "3x sem juros de R$ 916,67"
+    if m and int(m.group(1)) > 1:
+        return int(m.group(1)), preco_para_float(m.group(2))
+    m = re.search(r"(\d{1,2})\s*x\s*sem juros", t, re.I)
+    if m and preco and int(m.group(1)) > 1:
+        return int(m.group(1)), round(preco / int(m.group(1)), 2)
+    return None
+
+
+def com_parcelas(item, parcelas):
+    if parcelas:
+        item["parcelas"], item["valor_parcela"] = parcelas
+    return item
+
+
 # ---------------- Mercado Livre ----------------
 def buscar_mercadolivre(termo):
     slug = quote(termo.replace(" ", "-"))
@@ -96,11 +124,11 @@ def buscar_olx(termo, cfg):
         texto = card.get_text(" ", strip=True)
         extra = " [frete grátis]" if "Frete grátis" in texto else ""
         titulo = a.get("title") or a.get_text(strip=True)
-        itens.append({"fonte": f"OLX Garantia ({local.get_text(strip=True) if local else '?'})"
-                               if cfg.get("olx_so_garantia", True) else "OLX",
-                      "titulo": titulo + extra,
-                      "preco": preco_para_float(preco.get_text()),
-                      "link": a.get("href", "")})
+        p = preco_para_float(preco.get_text())
+        itens.append(com_parcelas({"fonte": f"OLX Garantia ({local.get_text(strip=True) if local else '?'})"
+                                            if cfg.get("olx_so_garantia", True) else "OLX",
+                                   "titulo": titulo + extra, "preco": p,
+                                   "link": a.get("href", "")}, parcelas_do_texto(texto, p)))
     return itens
 
 
@@ -123,7 +151,12 @@ def _buscar_comparador(site, nome, termo):
             continue
         loja = (h.get("bestOffer") or {}).get("merchantName", "?")
         preco = float(h["price"])
+        inst = h.get("installments") or {}
+        parc = None
+        if (inst.get("amount_months") or 0) > 1 and inst.get("price"):
+            parc = (int(inst["amount_months"]), float(inst["price"]))
         itens.append({"fonte": f"{nome} ({loja})", "titulo": h["name"], "preco": preco,
+                      "parcelas": parc[0] if parc else None, "valor_parcela": parc[1] if parc else None,
                       "link": f"https://www.{site}" + h["url"],
                       # mesma oferta no Zoom e no Buscapé tem a mesma chave: avisa só uma vez
                       "chave": f"comparador|{h['name'].strip().lower()}|{loja.lower()}|{round(preco)}"})
@@ -149,8 +182,10 @@ def buscar_kabum(termo, cfg):
         preco = p.get("priceWithDiscount") or p.get("price")
         if not preco:
             continue
-        itens.append({"fonte": "KaBuM", "titulo": p["name"], "preco": float(preco),
-                      "link": f"https://www.kabum.com.br/produto/{p['code']}/{p.get('friendlyName', '')}"})
+        # "maxInstallment": "10x de R$ 562,90" (no KaBuM o parcelado é sem juros)
+        itens.append(com_parcelas({"fonte": "KaBuM", "titulo": p["name"], "preco": float(preco),
+                                   "link": f"https://www.kabum.com.br/produto/{p['code']}/{p.get('friendlyName', '')}"},
+                                  parcelas_do_texto(f"{p.get('maxInstallment') or ''} sem juros")))
     return itens
 
 
@@ -191,9 +226,10 @@ def buscar_pelando(termo, cfg):
         except (KeyError, ValueError, AttributeError):
             pass
         loja = (d.get("store") or {}).get("name", "?")
-        itens.append({"fonte": f"Pelando ({loja})", "titulo": d.get("title", ""),
-                      "preco": float(d["price"]),
-                      "link": f"https://www.pelando.com.br/d/{d['slug']}"})
+        itens.append(com_parcelas({"fonte": f"Pelando ({loja})", "titulo": d.get("title", ""),
+                                   "preco": float(d["price"]),
+                                   "link": f"https://www.pelando.com.br/d/{d['slug']}"},
+                                  parcelas_do_texto(d.get("title", ""), float(d["price"]))))
     return itens
 
 
@@ -254,8 +290,10 @@ def buscar_asus(termo, cfg):
         p = card.select_one("[data-price-amount]")
         if not a or not p:
             continue
-        itens.append({"fonte": "Asus", "titulo": a.get_text(strip=True),
-                      "preco": float(p["data-price-amount"]), "link": a.get("href", "")})
+        inst = card.select_one(".price-management-installments")  # "Ou 18x de R$ 388,83 | Total de R$ 6.999,00"
+        itens.append(com_parcelas({"fonte": "Asus", "titulo": a.get_text(strip=True),
+                                   "preco": float(p["data-price-amount"]), "link": a.get("href", "")},
+                                  parcelas_do_texto(inst.get_text(" ", strip=True) if inst else "")))
     return itens
 
 
@@ -283,9 +321,10 @@ def buscar_promobit(termo, cfg):
         titulo = o.get("offer_title", "")
         if o.get("offer_coupon"):
             titulo += f" (cupom {o['offer_coupon']})"
-        itens.append({"fonte": f"Promobit ({o.get('store_name', '?')})", "titulo": titulo,
-                      "preco": float(o["offer_price"]),
-                      "link": f"https://www.promobit.com.br/oferta/{o['offer_slug']}/"})
+        itens.append(com_parcelas({"fonte": f"Promobit ({o.get('store_name', '?')})", "titulo": titulo,
+                                   "preco": float(o["offer_price"]),
+                                   "link": f"https://www.promobit.com.br/oferta/{o['offer_slug']}/"},
+                                  parcelas_do_texto(titulo, float(o["offer_price"]))))
     return itens
 
 
@@ -310,8 +349,14 @@ def buscar_lenovo(termo, cfg):
                 continue
             # o nome é abreviado ("LOQ 15IRX9/i5/8G/512G/3050"); o summary tem a ficha completa
             titulo = f"{p.get('summary') or ''} - {p.get('productName', '')}".strip(" -")
-            itens.append({"fonte": "Lenovo", "titulo": titulo, "preco": preco,
-                          "link": "https://www.lenovo.com/br/pt" + p["url"]})
+            parc = None
+            try:  # ex.: 12x de R$ 308,43 (sem juros no cartão)
+                if int(p.get("paymentInstallment") or 0) > 1:
+                    parc = (int(p["paymentInstallment"]), float(p["paymentPricePerInstallment"]))
+            except (TypeError, ValueError):
+                pass
+            itens.append(com_parcelas({"fonte": "Lenovo", "titulo": titulo, "preco": preco,
+                                       "link": "https://www.lenovo.com/br/pt" + p["url"]}, parc))
     return itens
 
 
@@ -328,8 +373,15 @@ def buscar_acer(termo, cfg):
             oferta = (sku.get("sellers") or [{}])[0].get("commertialOffer", {})
             if not oferta.get("AvailableQuantity") or not oferta.get("Price"):
                 continue
-            itens.append({"fonte": "Acer", "titulo": sku.get("nameComplete") or p.get("productName", ""),
-                          "preco": float(oferta["Price"]), "link": p.get("link", "")})
+            # maior nº de parcelas com juros zero
+            sem_juros = [i for i in oferta.get("Installments") or []
+                         if not i.get("InterestRate") and i.get("NumberOfInstallments", 0) > 1]
+            parc = None
+            if sem_juros:
+                i = max(sem_juros, key=lambda i: i["NumberOfInstallments"])
+                parc = (i["NumberOfInstallments"], float(i["Value"]))
+            itens.append(com_parcelas({"fonte": "Acer", "titulo": sku.get("nameComplete") or p.get("productName", ""),
+                                       "preco": float(oferta["Price"]), "link": p.get("link", "")}, parc))
             break
     return itens
 
@@ -354,6 +406,9 @@ elif "--todas-fontes" not in sys.argv:
 def alertar(topico, item):
     preco_br = f"{item['preco']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     msg = f"R$ {preco_br} - {item['titulo']}"
+    if item.get("valor_parcela"):
+        parc_br = f"{item['valor_parcela']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        msg = f"{item['parcelas']}x de R$ {parc_br} sem juros | " + msg
     try:
         requests.post(
             f"https://ntfy.sh/{topico}",
@@ -500,6 +555,10 @@ def rodada(cfg, vistos, alertar_agora=True):
                     continue
                 if not all(any(x in t for x in grupo) for grupo in obrig):
                     continue
+                # modo "só sem juros": precisa ter parcelamento sem juros com parcela que caiba no bolso
+                if cfg.get("so_sem_juros") and not (
+                        it.get("valor_parcela") and it["valor_parcela"] <= cfg.get("parcela_maxima", float("inf"))):
+                    continue
                 anterior = vistos.get(it["link"])
                 if it.get("chave"):
                     if anterior is None:
@@ -527,8 +586,9 @@ def rodada(cfg, vistos, alertar_agora=True):
                     vistos[it["chave"]] = p
                 salvar_vistos(vistos)  # grava na hora: se cair no meio, não repete o aviso
                 achados += 1
+                parc_txt = f" [{it['parcelas']}x R$ {it['valor_parcela']:.2f}]" if it.get("valor_parcela") else ""
                 motivo = "novo" if anterior is None or anterior == float("inf") else f"baixou de R$ {anterior:.2f}"
-                linha = f"  {'ALERTA' if alertar_agora else 'já existia'} {it['fonte']}: R$ {p:.2f} ({motivo}) | {it['titulo'][:60]}"
+                linha = f"  {'ALERTA' if alertar_agora else 'já existia'} {it['fonte']}: R$ {p:.2f} ({motivo}){parc_txt} | {it['titulo'][:60]}"
                 print(f"{VERDE}{linha}{NORMAL}" if alertar_agora and sys.stdout.isatty() else linha)
                 if alertar_agora:
                     alertar(cfg["ntfy_topic"], it)
