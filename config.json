@@ -1,6 +1,8 @@
 {
   "ntfy_topic": "notebook-alerta-u9u9diud",
   "intervalo_minutos": 30,
+  "so_sem_juros": true,
+  "parcela_maxima": 300,
   "olx_regiao": "",
   "olx_so_garantia": true,
   "olx_pausa_horas_403": 3,
