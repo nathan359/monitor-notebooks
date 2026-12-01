@@ -65,11 +65,25 @@ def buscar_mercadolivre(termo):
 
 
 # ---------------- OLX ----------------
+_olx_pausa_ate = 0  # depois de um bloqueio (403), a OLX fica um tempo sem ser consultada
+
+
 def buscar_olx(termo, cfg):
+    global _olx_pausa_ate
+    if time.time() < _olx_pausa_ate:
+        falta = int((_olx_pausa_ate - time.time()) / 60)
+        raise RuntimeError(f"pausada após bloqueio, volta em ~{falta} min")
+    # olx_regiao vazio = Brasil todo
     regiao = cfg.get("olx_regiao", "").strip("/")
     caminho = f"informatica/notebooks/{regiao}" if regiao else "informatica/notebooks"
     url = f"https://www.olx.com.br/{caminho}?q={quote(termo)}&sp=1"
+    if cfg.get("olx_so_garantia", True):
+        url += "&opst=1"  # filtro "Pague online" = compra pela Garantia OLX
     r = requests.get(url, headers=HEADERS, timeout=20)
+    if r.status_code == 403:
+        horas = cfg.get("olx_pausa_horas_403", 3)
+        _olx_pausa_ate = time.time() + horas * 3600
+        raise RuntimeError(f"OLX bloqueou o acesso (403); pausando a OLX por {horas}h")
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     itens = []
@@ -78,7 +92,13 @@ def buscar_olx(termo, cfg):
         preco = card.select_one(".olx-adcard__price")
         if not a or not preco:
             continue
-        itens.append({"fonte": "OLX", "titulo": a.get("title") or a.get_text(strip=True),
+        local = card.select_one(".olx-adcard__location")
+        texto = card.get_text(" ", strip=True)
+        extra = " [frete grátis]" if "Frete grátis" in texto else ""
+        titulo = a.get("title") or a.get_text(strip=True)
+        itens.append({"fonte": f"OLX Garantia ({local.get_text(strip=True) if local else '?'})"
+                               if cfg.get("olx_so_garantia", True) else "OLX",
+                      "titulo": titulo + extra,
                       "preco": preco_para_float(preco.get_text()),
                       "link": a.get("href", "")})
     return itens
@@ -124,28 +144,45 @@ def buscar_kabum(termo, cfg):
 
 
 # ---------------- Pelando (promoções da comunidade: Mercado Livre, Amazon, Shopee...) ----------------
+def _astro(v):
+    """Desfaz a serialização das 'ilhas' Astro: [0, valor], [1, [lista]]..."""
+    if isinstance(v, list) and len(v) == 2 and isinstance(v[0], int):
+        tipo, x = v
+        if tipo == 1:
+            return [_astro(i) for i in x]
+        return _astro(x) if isinstance(x, dict) else x
+    if isinstance(v, dict):
+        return {k: _astro(x) for k, x in v.items()}
+    return v
+
+
 def buscar_pelando(termo, cfg):
+    # desde nov/2026 o preço não vem mais no HTML do card: os dados ficam num JSON
+    # ("initialData") dentro da ilha <astro-island> da busca
+    from datetime import datetime, timezone
     slug = quote(termo.replace(" ", "-"))
     r = requests.get(f"https://www.pelando.com.br/busca/{slug}", headers=HEADERS, timeout=20)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
+    ilha = next((x for x in soup.find_all("astro-island") if "initialData" in (x.get("props") or "")), None)
+    if ilha is None:
+        raise RuntimeError("busca sem dados (layout do Pelando mudou?)")
+    dados = _astro(json.loads(ilha["props"]))
+    deals = ((dados.get("initialData") or {}).get("deals") or {}).get("deals") or []
     itens = []
-    for card in soup.select("div[class*='deal-card']"):
-        texto = card.get_text(" | ", strip=True)
-        if "Expirad" in texto:  # promoção que já acabou
-            continue
-        links = [x for x in card.select("a[href*='/d/']") if len(x.get_text(strip=True)) > 10]
-        if not links:
-            continue
-        a = max(links, key=lambda x: len(x.get_text(strip=True)))
-        m = re.search(r"R\$\s*\|?\s*([\d\.]+(?:,\d{2})?)", texto)
-        if not m:
-            continue
-        loja = re.search(r"Vendido por \| ([^|]+)", texto)
-        link = a["href"] if a["href"].startswith("http") else "https://www.pelando.com.br" + a["href"]
-        itens.append({"fonte": f"Pelando ({loja.group(1).strip() if loja else '?'})",
-                      "titulo": a.get_text(strip=True), "preco": preco_para_float(m.group(1)),
-                      "link": link, "validar": validar_pelando})
+    for d in deals:
+        if d.get("status") != "active" or not d.get("price") or not d.get("slug"):
+            continue  # expirada ou sem preço
+        try:
+            criada = datetime.fromisoformat(d["createdAt"].replace("Z", "+00:00"))
+            if (datetime.now(timezone.utc) - criada).days > cfg.get("pelando_dias_max", 7):
+                continue
+        except (KeyError, ValueError, AttributeError):
+            pass
+        loja = (d.get("store") or {}).get("name", "?")
+        itens.append({"fonte": f"Pelando ({loja})", "titulo": d.get("title", ""),
+                      "preco": float(d["price"]),
+                      "link": f"https://www.pelando.com.br/d/{d['slug']}"})
     return itens
 
 
