@@ -444,8 +444,40 @@ def carregar_vistos():
     return {}
 
 
+def salvar_vistos(vistos):
+    """Junta com o que está no disco (fica o menor preço de cada anúncio) e grava.
+    Assim, se outra execução gravou o arquivo no meio tempo, nada se perde
+    e um anúncio já avisado não volta a ser avisado."""
+    try:
+        no_disco = carregar_vistos()
+    except (OSError, ValueError):
+        no_disco = {}
+    for k, v in no_disco.items():
+        if k not in vistos or v < vistos[k]:
+            vistos[k] = v
+    tmp = VISTOS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(vistos, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, VISTOS)
+
+
+_trava = None
+
+
+def so_uma_instancia():
+    """Impede duas execuções ao mesmo tempo (uma sobrescrevia o vistos.json da outra)."""
+    global _trava
+    import socket
+    _trava = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        _trava.bind(("127.0.0.1", 47653))
+        return True
+    except OSError:
+        return False
+
+
 def rodada(cfg, vistos, alertar_agora=True):
     for busca in cfg["buscas"]:
+        salvar_vistos(vistos)  # recarrega o que outras execuções já avisaram
         termo = busca["termo"]
         pmax = busca["preco_maximo"]
         pmin = busca.get("preco_minimo", 0)
@@ -493,6 +525,7 @@ def rodada(cfg, vistos, alertar_agora=True):
                 vistos[it["link"]] = p
                 if it.get("chave"):
                     vistos[it["chave"]] = p
+                salvar_vistos(vistos)  # grava na hora: se cair no meio, não repete o aviso
                 achados += 1
                 motivo = "novo" if anterior is None or anterior == float("inf") else f"baixou de R$ {anterior:.2f}"
                 linha = f"  {'ALERTA' if alertar_agora else 'já existia'} {it['fonte']}: R$ {p:.2f} ({motivo}) | {it['titulo'][:60]}"
@@ -500,7 +533,7 @@ def rodada(cfg, vistos, alertar_agora=True):
                 if alertar_agora:
                     alertar(cfg["ntfy_topic"], it)
             print(f"  {fonte.__name__}: {len(itens)} anúncios lidos, {achados} novos/baixaram no preço")
-    VISTOS.write_text(json.dumps(vistos, ensure_ascii=False), encoding="utf-8")
+    salvar_vistos(vistos)
 
 
 def main():
@@ -508,6 +541,9 @@ def main():
         log = open(BASE / "monitor.log", "a", encoding="utf-8")
         sys.stdout = sys.stderr = log
         print(f"\n######## {time.strftime('%d/%m/%Y %H:%M')}")
+    if not os.environ.get("GITHUB_ACTIONS") and not so_uma_instancia():
+        print("Outro monitor já está rodando neste PC; esta execução foi pulada.")
+        return
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     primeira = not VISTOS.exists() and "--alertar-tudo" not in sys.argv
     vistos = carregar_vistos()
