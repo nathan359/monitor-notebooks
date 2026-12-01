@@ -1,4 +1,4 @@
-"""Monitor de preços de notebooks (OLX, Zoom, KaBuM, Pelando, Dell, Asus, Promobit, Lenovo, Acer).
+"""Monitor de preços de notebooks (OLX, Zoom, Buscapé, KaBuM, Pelando, Dell, Asus, Promobit, Lenovo, Acer).
 Alerta no celular via ntfy.sh e na área de trabalho do Windows (notificação verde)."""
 import json
 import os
@@ -114,17 +114,28 @@ def _next_data(url):
 
 
 # ---------------- Zoom (comparador: Mercado Livre, Amazon, Magalu, Americanas...) ----------------
-def buscar_zoom(termo, cfg):
-    d = _next_data(f"https://www.zoom.com.br/search?q={quote(termo)}")
+def _buscar_comparador(site, nome, termo):
+    """Zoom e Buscapé são do mesmo grupo e usam a mesma página."""
+    d = _next_data(f"https://www.{site}/search?q={quote(termo)}")
     itens = []
     for h in d["props"]["initialReduxState"]["hits"]["hits"]:
         if not h.get("price") or not h.get("url"):
             continue
         loja = (h.get("bestOffer") or {}).get("merchantName", "?")
-        itens.append({"fonte": f"Zoom ({loja})", "titulo": h["name"],
-                      "preco": float(h["price"]),
-                      "link": "https://www.zoom.com.br" + h["url"]})
+        preco = float(h["price"])
+        itens.append({"fonte": f"{nome} ({loja})", "titulo": h["name"], "preco": preco,
+                      "link": f"https://www.{site}" + h["url"],
+                      # mesma oferta no Zoom e no Buscapé tem a mesma chave: avisa só uma vez
+                      "chave": f"comparador|{h['name'].strip().lower()}|{loja.lower()}|{round(preco)}"})
     return itens
+
+
+def buscar_zoom(termo, cfg):
+    return _buscar_comparador("zoom.com.br", "Zoom", termo)
+
+
+def buscar_buscape(termo, cfg):
+    return _buscar_comparador("buscape.com.br", "Buscapé", termo)
 
 
 # ---------------- KaBuM ----------------
@@ -325,13 +336,13 @@ def buscar_acer(termo, cfg):
 
 # Fora: Mercado Livre, Magalu, Casas Bahia, Pichau, Shopee (bloqueiam acesso automático);
 # Terabyte e Americanas (carregam produtos só com JavaScript). ML/Shopee/Amazon chegam via Pelando e Zoom.
-FONTES = [buscar_olx, buscar_zoom, buscar_kabum, buscar_pelando, buscar_dell, buscar_asus,
+FONTES = [buscar_olx, buscar_zoom, buscar_buscape, buscar_kabum, buscar_pelando, buscar_dell, buscar_asus,
           buscar_promobit, buscar_lenovo, buscar_acer]
 
 # Divisão de trabalho para não receber alerta repetido:
 # - nuvem (GitHub Actions): as fontes que aceitam acesso de servidores, 24h por dia
 # - PC: as que bloqueiam servidores (OLX, Pelando, Dell), quando o PC está ligado
-FONTES_NUVEM = {"buscar_zoom", "buscar_kabum", "buscar_asus",
+FONTES_NUVEM = {"buscar_zoom", "buscar_buscape", "buscar_kabum", "buscar_asus",
                 "buscar_promobit", "buscar_lenovo", "buscar_acer"}
 if os.environ.get("GITHUB_ACTIONS"):
     FONTES = [f for f in FONTES if f.__name__ in FONTES_NUVEM]
@@ -458,6 +469,11 @@ def rodada(cfg, vistos, alertar_agora=True):
                 if not all(any(x in t for x in grupo) for grupo in obrig):
                     continue
                 anterior = vistos.get(it["link"])
+                if it.get("chave"):
+                    if anterior is None:
+                        anterior = vistos.get(it["chave"])  # já avisado por outro comparador
+                    else:
+                        vistos.setdefault(it["chave"], anterior)  # registra ofertas antigas do Zoom
                 # avisa se é novo, ou se o preço caiu de novo (mais de 2%)
                 if anterior is not None and p >= anterior * 0.98:
                     continue
@@ -475,6 +491,8 @@ def rodada(cfg, vistos, alertar_agora=True):
                     if not (pmin <= p <= pmax):
                         continue
                 vistos[it["link"]] = p
+                if it.get("chave"):
+                    vistos[it["chave"]] = p
                 achados += 1
                 motivo = "novo" if anterior is None or anterior == float("inf") else f"baixou de R$ {anterior:.2f}"
                 linha = f"  {'ALERTA' if alertar_agora else 'já existia'} {it['fonte']}: R$ {p:.2f} ({motivo}) | {it['titulo'][:60]}"
