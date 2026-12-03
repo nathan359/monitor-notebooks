@@ -2,7 +2,8 @@
   "ntfy_topic": "notebook-alerta-u9u9diud",
   "intervalo_minutos": 30,
   "so_sem_juros": true,
-  "parcela_maxima": 300,
+  "parcela_maxima": 380,
+  "parcelas_maximas": 10,
   "olx_regiao": "",
   "olx_so_garantia": true,
   "olx_pausa_horas_403": 3,
@@ -10,7 +11,8 @@
     "defeito", "peças", "pecas", "retirada de peça", "tela quebrada", "não liga", "nao liga",
     "capa", "carregador avulso", "teclado avulso", "bateria para", "película",
     "celeron", "pentium", "core 3", "4gb", "128gb",
-    "5500u", "7520u", "5825u", "uhd graphics", "iris xe"
+    "5500u", "7520u", "5825u", "uhd graphics", "iris xe",
+    "reparo", "conserto", "não funciona", "nao funciona", "sem funcionar", "trincad", "placa queimada", "sem tela"
   ],
   "buscas": [
     {
@@ -18,42 +20,48 @@
       "termo": "ideapad slim 3 ryzen 7 7735hs",
       "palavras_obrigatorias": ["7735hs"],
       "preco_minimo": 2000,
-      "preco_maximo": 3300
+      "preco_maximo": 3800,
+      "preco_maximo_usado": 3000
     },
     {
       "nome": "2. Notebook RTX 3050 ou melhor",
       "termo": "notebook rtx 3050",
       "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060|rtx 5050|rtx5050|rtx 5060"],
       "preco_minimo": 2000,
-      "preco_maximo": 4200
+      "preco_maximo": 3800,
+      "preco_maximo_usado": 3500
     },
     {
       "nome": "3. IdeaPad Slim 3 Ryzen 5 7535HS",
       "termo": "ideapad slim 3 ryzen 5 7535hs",
       "palavras_obrigatorias": ["7535hs"],
       "preco_minimo": 1800,
-      "preco_maximo": 2900
+      "preco_maximo": 3200,
+      "preco_maximo_usado": 2700
     },
     {
       "nome": "4. Ryzen 7 7735HS/8840HS 16GB (qualquer marca)",
       "termo": "notebook ryzen 7 16gb",
       "palavras_obrigatorias": ["7735hs|8840hs|8845hs|7840hs|8840u|7840u", "16gb|16 gb"],
       "preco_minimo": 2000,
-      "preco_maximo": 3300
+      "preco_maximo": 3800,
+      "preco_maximo_usado": 3000
     },
     {
       "nome": "5. Gamer com RTX e 16GB (LOQ, Nitro...)",
       "termo": "notebook gamer 16gb rtx",
       "palavras_obrigatorias": ["rtx 3050|rtx3050|rtx 4050|rtx4050|rtx 3060|rtx3060|rtx 4060|rtx 5050|rtx5050|rtx 5060", "16gb|16 gb|/16g/"],
       "preco_minimo": 2000,
-      "preco_maximo": 4500
+      "preco_maximo": 3800,
+      "preco_maximo_usado": 3500
     },
     {
       "nome": "6. IdeaPad Slim 3 Ryzen 7 8840HS (aceita 8GB)",
       "termo": "ideapad slim 3 ryzen 7 8840hs",
       "palavras_obrigatorias": ["8840hs"],
       "preco_minimo": 2000,
-      "preco_maximo": 3300
+      "preco_maximo": 3800,
+      "preco_maximo_usado": 3000
     }
   ]
 }

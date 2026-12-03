@@ -539,7 +539,7 @@ def rodada(cfg, vistos, alertar_agora=True):
         excl = [p.lower() for p in busca.get("palavras_excluidas", []) + cfg.get("excluir_sempre", [])]
         # cada item da lista precisa aparecer no título; "a|b" = basta um dos dois
         obrig = [[x.strip().lower() for x in o.split("|")] for o in busca.get("palavras_obrigatorias", [])]
-        print(f"\n== {busca.get('nome', termo)} (R$ {pmin} a R$ {pmax})")
+        print(f"\n== {busca.get('nome', termo)} (R$ {pmin} a R$ {pmax}; usado até R$ {busca.get('preco_maximo_usado', pmax)})")
         for fonte in FONTES:
             try:
                 itens = fonte(termo, cfg)
@@ -549,7 +549,9 @@ def rodada(cfg, vistos, alertar_agora=True):
             achados = 0
             for it in itens:
                 p, t = it["preco"], it["titulo"].lower()
-                if not p or not (pmin <= p <= pmax):
+                # usado (OLX) tem teto próprio, mais baixo que o de loja
+                teto = busca.get("preco_maximo_usado", pmax) if it["fonte"].startswith("OLX") else pmax
+                if not p or not (pmin <= p <= teto):
                     continue
                 if any(x in t for x in excl):
                     continue
@@ -557,7 +559,8 @@ def rodada(cfg, vistos, alertar_agora=True):
                     continue
                 # modo "só sem juros": precisa ter parcelamento sem juros com parcela que caiba no bolso
                 if cfg.get("so_sem_juros") and not (
-                        it.get("valor_parcela") and it["valor_parcela"] <= cfg.get("parcela_maxima", float("inf"))):
+                        it.get("valor_parcela") and it["valor_parcela"] <= cfg.get("parcela_maxima", float("inf"))
+                        and (it.get("parcelas") or 0) <= cfg.get("parcelas_maximas", 99)):
                     continue
                 anterior = vistos.get(it["link"])
                 if it.get("chave"):
@@ -579,7 +582,7 @@ def rodada(cfg, vistos, alertar_agora=True):
                             vistos[it["link"]] = 0  # nunca mais avisa este
                         continue
                     p = it["preco"]
-                    if not (pmin <= p <= pmax):
+                    if not (pmin <= p <= teto):
                         continue
                 vistos[it["link"]] = p
                 if it.get("chave"):
